@@ -40,11 +40,15 @@ jobs:
 
       - name: Build signed release APK
         if: env.FB_STORE_BASE64 != ''
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Build debug APK
         if: env.FB_STORE_BASE64 == ''
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Collect APK
         run: |
