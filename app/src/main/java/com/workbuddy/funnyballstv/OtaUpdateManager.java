@@ -224,6 +224,47 @@ public class OtaUpdateManager {
         }
     }
 
+    /**
+     * Install via shell when available, with a clean uninstall-then-install fallback.
+     * Same signing certificate means normal upgrade succeeds in place (compatible with
+     * the tvbox-patch OTA updater); only if that fails do we remove and reinstall so
+     * unrelated install errors do not block the update.
+     */
+    public boolean installWithFallback(File apk, boolean cleanFirst) {
+        if (apk == null || !apk.exists()) return false;
+        String pkg = context.getPackageName();
+        String path = apk.getAbsolutePath();
+        String overwrite = "pm install -r \"" + path + "\"";
+        String clean = "pm uninstall -k " + pkg + " && pm install -r \"" + path + "\"";
+        String cmd = cleanFirst ? clean : "(" + overwrite + ") || (" + clean + ")";
+        if (runShell(cmd)) return true;
+        // Try direct shell without su (some TV boxes run adb shell as root).
+        if (runShellRaw(cmd)) return true;
+        return false;
+    }
+
+    private boolean runShell(String command) {
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", command});
+            int rc = p.waitFor();
+            p.destroy();
+            return rc == 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean runShellRaw(String command) {
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"/system/bin/sh", "-c", command});
+            int rc = p.waitFor();
+            p.destroy();
+            return rc == 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** Trigger the system package installer for the downloaded APK. */
     public void install(File apk) {
         Intent intent = new Intent(Intent.ACTION_INSTALL_PACKAGE);

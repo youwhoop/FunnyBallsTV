@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>搞怪碰碰球</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #0b1024; overflow: hidden;
+    font-family: sans-serif;
+  }
+  #wrap {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #stage {
+    width: 205px; height: 563px;
+    transform-origin: center center;
+    flex: none;
+    box-shadow: 0 0 60px rgba(0,0,0,0.65);
+  }
+  #stage ruffle-player, #stage canvas {
+    display: block; width: 100% !important; height: 100% !important;
+  }
+  #cursor {
+    position: fixed; width: 30px; height: 30px; margin: -15px 0 0 -15px;
+    border: 3px solid #ffe066; border-radius: 50%;
+    box-shadow: 0 0 12px rgba(255,224,102,0.9), inset 0 0 8px rgba(255,255,255,0.55);
+    pointer-events: none; z-index: 20; opacity: 0.95;
+    transition: transform 80ms linear;
+  }
+  #cursor::after {
+    content: ''; position: absolute; left: 50%; top: 50%;
+    width: 6px; height: 6px; margin: -3px 0 0 -3px;
+    background: #ffe066; border-radius: 50%;
+  }
+  #cursor.pressed { transform: scale(0.72); background: rgba(255,224,102,0.35); }
+  #msg {
+    position: fixed; left: 0; right: 0; bottom: 12px;
+    text-align: center; color: #cbd5f5; font-size: 16px;
+    pointer-events: none; z-index: 10; display: none;
+  }
+</style>
+</head>
+<body>
+<div id="wrap"><div id="stage"></div></div>
+<div id="cursor"></div>
+<div id="msg"></div>
+<script>
+window.RufflePlayer = window.RufflePlayer || {};
+window.RufflePlayer.config = {
+  autoplay: "auto",
+  unmuteOverlay: "hidden",
+  letterbox: "off",
+  backgroundColor: "#0b1024",
+  upgradeToRuffle: false
+};
+</script>
+<script src="ruffle.js"></script>
+<script>
+(function () {
+  var SWF_W = 205, SWF_H = 563;
+  var stage = document.getElementById("stage");
+  var cursorEl = document.getElementById("cursor");
+  var msgEl = document.getElementById("msg");
+  var player = null, canvas = null;
+  var mx = SWF_W / 2, my = SWF_H / 2;
+  var step = 11;
+
+  function fit() {
+    var scale = Math.min((window.innerHeight * 0.96) / SWF_H,
+                         (window.innerWidth * 0.96) / SWF_W);
+    stage.style.transform = "scale(" + scale + ")";
+  }
+  window.addEventListener("resize", fit);
+  fit();
+
+  function showMsg(text) {
+    msgEl.textContent = text;
+    msgEl.style.display = text ? "block" : "none";
+  }
+  window.tvStatus = showMsg;
+
+  function findCanvas(root) {
+    if (!root) return null;
+    var c = root.querySelector("canvas");
+    if (c) return c;
+    var all = root.querySelectorAll("*");
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].shadowRoot) {
+        c = findCanvas(all[i].shadowRoot);
+        if (c) return c;
+      }
+    }
+    return null;
+  }
+
+  function clickPlayOverlay(root) {
+    if (!root) return false;
+    var btn = root.querySelector(".ruffle-play-button");
+    if (btn) { btn.click(); return true; }
+    var all = root.querySelectorAll("*");
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].shadowRoot && clickPlayOverlay(all[i].shadowRoot)) return true;
+    }
+    return false;
+  }
+
+  function toClient() {
+    var rect = canvas ? canvas.getBoundingClientRect() : stage.getBoundingClientRect();
+    return {
+      x: rect.left + (mx / SWF_W) * rect.width,
+      y: rect.top + (my / SWF_H) * rect.height
+    };
+  }
+
+  function paintCursor(px, py) {
+    cursorEl.style.left = px + "px";
+    cursorEl.style.top = py + "px";
+  }
+
+  function sendPointer(type, x, y, button) {
+    if (!canvas) return;
+    var init = {
+      bubbles: true, cancelable: true, composed: true,
+      pointerId: 1, pointerType: "mouse", isPrimary: true,
+      clientX: x, clientY: y, button: button || 0, buttons: button === 0 ? 0 : 1
+    };
+    var ev;
+    try { ev = new PointerEvent(type, init); }
+    catch (e) { ev = new MouseEvent(type, init); }
+    canvas.dispatchEvent(ev);
+  }
+
+  function syncCursor() {
+    var p = toClient();
+    paintCursor(p.x, p.y);
+    sendPointer("pointermove", p.x, p.y, -1);
+  }
+
+  window.tvMove = function (dx, dy) {
+    mx = Math.max(2, Math.min(SWF_W - 2, mx + dx * step));
+    my = Math.max(2, Math.min(SWF_H - 2, my + dy * step));
+    syncCursor();
+  };
+
+  window.tvClick = function () {
+    clickPlayOverlay(player && player.shadowRoot);
+    var p = toClient();
+    paintCursor(p.x, p.y);
+    sendPointer("pointermove", p.x, p.y, -1);
+    sendPointer("pointerdown", p.x, p.y, 0);
+    sendPointer("pointerup", p.x, p.y, 0);
+    cursorEl.classList.add("pressed");
+    setTimeout(function () { cursorEl.classList.remove("pressed"); }, 120);
+  };
+
+  window.tvRestart = function () {
+    if (!player) return;
+    player.ruffle().load("game.swf");
+  };
+
+  window.tvUnlock = function () {
+    clickPlayOverlay(player && player.shadowRoot);
+  };
+
+  window.addEventListener("DOMContentLoaded", function () {
+    var ruffle = window.RufflePlayer.newest();
+    player = ruffle.createPlayer();
+    stage.appendChild(player);
+    player.ruffle().load("game.swf").then(function () {
+      canvas = findCanvas(player.shadowRoot);
+      clickPlayOverlay(player.shadowRoot);
+      setTimeout(function () {
+        canvas = findCanvas(player.shadowRoot) || canvas;
+        clickPlayOverlay(player.shadowRoot);
+        syncCursor();
+        window.tvReady = true;
+      }, 600);
+    }).catch(function (e) {
+      showMsg("SWF 加载失败：" + e);
+    });
+  });
+})();
+</script>
+</body>
+</html>
