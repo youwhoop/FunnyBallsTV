@@ -4,8 +4,6 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.graphics.Color;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -19,12 +17,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
-import java.io.File;
 import java.io.InputStream;
-import java.util.HashMap;
-import java.util.Map;
 
 /** Android TV shell that runs the original Flash game via an embedded Ruffle player. */
 public class MainActivity extends Activity {
@@ -32,17 +26,11 @@ public class MainActivity extends Activity {
     private static final String ASSET_BASE = "https://appassets.androidplatform.net/";
 
     private WebView webView;
-    private OtaUpdateManager ota;
-    private final Handler handler = new Handler(Looper.getMainLooper());
-
     private LinearLayout menuPanel;
     private TextView[] menuItems;
-    private TextView statusText;
     private int menuIndex = 0;
     private boolean menuOpen = false;
-    private static final String[] MENU_LABELS = {
-            "继续游戏", "检查 OTA 更新", "覆盖安装更新包", "先删后装（彻底重装）", "重启游戏"
-    };
+    private static final String[] MENU_LABELS = {"继续游戏", "重启游戏", "退出应用"};
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -50,7 +38,6 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                 WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        ota = new OtaUpdateManager(this);
 
         webView = new WebView(this);
         WebSettings ws = webView.getSettings();
@@ -132,13 +119,6 @@ public class MainActivity extends Activity {
         title.setPadding(0, 0, 0, 24);
         root.addView(title);
 
-        statusText = new TextView(this);
-        statusText.setTextColor(Color.parseColor("#A5B4FC"));
-        statusText.setTextSize(17);
-        statusText.setGravity(Gravity.CENTER);
-        statusText.setPadding(0, 0, 0, 22);
-        root.addView(statusText);
-
         menuItems = new TextView[MENU_LABELS.length];
         for (int i = 0; i < MENU_LABELS.length; i++) {
             TextView item = new TextView(this);
@@ -191,12 +171,6 @@ public class MainActivity extends Activity {
         if (open) refreshMenu();
     }
 
-    private void setStatus(final String text) {
-        handler.post(new Runnable() {
-            @Override public void run() { statusText.setText(text); }
-        });
-    }
-
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
@@ -245,76 +219,12 @@ public class MainActivity extends Activity {
     private void runMenuAction(int action) {
         setMenuOpen(false);
         switch (action) {
-            case 0:
-                break;
             case 1:
-                checkOta();
-                break;
-            case 2:
-                doInstall(false);
-                break;
-            case 3:
-                doInstall(true);
-                break;
-            case 4:
                 js("window.tvRestart && window.tvRestart()");
                 break;
-        }
-    }
-
-    private void checkOta() {
-        setStatus("正在检查 OTA 更新...");
-        setMenuOpen(true);
-        ota.check(new OtaUpdateManager.CheckCallback() {
-            @Override public void onUpdateFound(final String version, final String apkUrl) {
-                handler.post(new Runnable() {
-                    @Override public void run() {
-                        setStatus("发现新版本 " + version + "，正在下载...");
-                        ota.download(apkUrl, new OtaUpdateManager.DownloadCallback() {
-                            @Override public void onProgress(int percent) {
-                                setStatus("下载新版本 " + version + "：" + percent + "%");
-                            }
-                            @Override public void onDone(File apk) {
-                                setStatus("下载完成，准备安装...");
-                                installOtaApk(apk, false);
-                            }
-                            @Override public void onError(String message) {
-                                setStatus(message);
-                                Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
-                            }
-                        });
-                    }
-                });
-            }
-            @Override public void onUpToDate() {
-                setStatus("当前已是最新版本");
-                Toast.makeText(MainActivity.this, "当前已是最新版本", Toast.LENGTH_SHORT).show();
-            }
-            @Override public void onError(String message) {
-                setStatus(message);
-                Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
-            }
-        });
-    }
-
-    private void doInstall(boolean cleanFirst) {
-        File apk = ota.getApkFile();
-        if (!apk.exists() || apk.length() < 10240) {
-            Toast.makeText(this, "没有本地更新包，请先检查 OTA 更新", Toast.LENGTH_LONG).show();
-            return;
-        }
-        installOtaApk(apk, cleanFirst);
-    }
-
-    private void installOtaApk(File apk, boolean cleanFirst) {
-        boolean ok = ota.installWithFallback(apk, cleanFirst);
-        if (ok) {
-            setStatus("已启动安装，请稍候...");
-            Toast.makeText(this, "已启动安装", Toast.LENGTH_SHORT).show();
-        } else {
-            String msg = "无法静默安装，请打开系统安装界面确认";
-            setStatus(msg);
-            ota.install(apk);
+            case 2:
+                finish();
+                break;
         }
     }
 
