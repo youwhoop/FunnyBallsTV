@@ -50,6 +50,10 @@ jobs:
         run: |
           mkdir -p dist
           find app/build/outputs/apk -name '*.apk' -exec cp {} dist/ \;
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            mv dist/*.apk "dist/FunnyBallsTV-${TAG}-tv.apk"
+          fi
           ls -lh dist/
 
       - name: Upload APK artifact
@@ -59,8 +63,8 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish GitHub Release (OTA source)
+        if: startsWith(github.ref, 'refs/tags/v') && env.FB_STORE_BASE64 != ''
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*.apk

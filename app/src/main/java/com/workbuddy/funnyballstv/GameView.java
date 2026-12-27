@@ -25,7 +25,7 @@ import java.util.Set;
 /** Canvas-rendered game screen optimized for 10-foot Android TV viewing. */
 public class GameView extends View {
 
-    private enum Phase { MENU, PLAYING, PAUSED, HELP, GAMEOVER }
+    private enum Phase { MENU, PLAYING, PAUSED, HELP, GAMEOVER, OTA }
 
     private static final String[] COLOR_NAMES = {"", "红", "橙", "黄", "绿", "蓝", "紫"};
     private static final int[] BALL_LIGHT = {
@@ -39,6 +39,9 @@ public class GameView extends View {
 
     private final GameEngine engine = new GameEngine();
     private final SoundHelper sound = new SoundHelper();
+    private final OtaUpdateManager ota;
+    private volatile String otaStatus = "";
+    private volatile int otaProgress = -1;
     private final Random random = new Random();
     private final SharedPreferences prefs;
 
@@ -128,9 +131,21 @@ public class GameView extends View {
             difficulty = GameEngine.Difficulty.NORMAL;
         }
         engine.newGame(difficulty);
+        ota = new OtaUpdateManager(context);
         setFocusable(true);
         textPaint.setTypeface(Typeface.DEFAULT_BOLD);
         smallPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
+        // Silent background update check (at most once every 6 hours).
+        if (!ota.getOtaUrl().isEmpty()
+                && System.currentTimeMillis() - ota.lastCheckTime() > 6 * 3600 * 1000L) {
+            ota.check(new OtaUpdateManager.CheckCallback() {
+                @Override public void onUpdateFound(String version, String apkUrl) {
+                    otaStatus = "发现新版本 v" + version;
+                }
+                @Override public void onUpToDate() {}
+                @Override public void onError(String message) {}
+            });
+        }
     }
 
     @Override
@@ -171,6 +186,7 @@ public class GameView extends View {
         else if (phase == Phase.HELP) drawHelp(canvas);
         else if (phase == Phase.PAUSED) drawOverlay(canvas, "已暂停", "按 OK 继续游戏", now);
         else if (phase == Phase.GAMEOVER) drawGameOver(canvas, now);
+        else if (phase == Phase.OTA) drawOtaOverlay(canvas, now);
 
         prune(now);
         postInvalidateOnAnimation();
@@ -615,7 +631,7 @@ public class GameView extends View {
     private void drawMenu(Canvas canvas, long now) {
         canvas.drawARGB(190, 6, 10, 26);
         int cardW = Math.min(w - 120, sp(520));
-        int cardH = sp(440);
+        int cardH = sp(500);
         int x = (w - cardW) / 2;
         int y = (h - cardH) / 2;
 
@@ -636,15 +652,18 @@ public class GameView extends View {
         smallPaint.setColor(0xAAD8E8FF);
         canvas.drawText("ANDROID TV 版 · 5 连消除 · 遥控器操作", w / 2f, y + sp(112), smallPaint);
 
+        String available = ota.cachedLatestVersion();
+        String otaLabel = available.isEmpty() ? "OTA 检查更新" : "OTA 更新：发现 v" + available;
         String[] items = {
                 "开始游戏",
                 "难度：" + difficulty.label + "  (OK 切换)",
                 "音效：" + (soundEnabled ? "开" : "关"),
                 "玩法说明",
-                "最高分：" + Math.max(bestScore, engine.score)
+                "最高分：" + Math.max(bestScore, engine.score),
+                otaLabel
         };
-        float itemY = y + sp(160);
-        float step = sp(56);
+        float itemY = y + sp(156);
+        float step = sp(54);
         for (int i = 0; i < items.length; i++) {
             float iy = itemY + i * step;
             boolean active = i == menuIndex;
@@ -794,12 +813,21 @@ public class GameView extends View {
             return true;
         }
 
+        if (phase == Phase.OTA) {
+            if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE
+                    || isConfirm(keyCode)) {
+                phase = Phase.MENU;
+                sound.click();
+            }
+            return true;
+        }
+
         if (phase == Phase.MENU) {
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                menuIndex = (menuIndex + 4) % 5;
+                menuIndex = (menuIndex + 5) % 6;
                 sound.click();
             } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                menuIndex = (menuIndex + 1) % 5;
+                menuIndex = (menuIndex + 1) % 6;
                 sound.click();
             } else if (isConfirm(keyCode)) {
                 runMenuAction();
@@ -895,7 +923,102 @@ public class GameView extends View {
             case 4:
                 showHint("当前最高分 " + Math.max(bestScore, engine.score));
                 break;
+            case 5:
+                startOtaCheck();
+                break;
         }
+    }
+
+    private void startOtaCheck() {
+        phase = Phase.OTA;
+        otaProgress = -1;
+        otaStatus = "正在检查最新版本...\n" +
+                (ota.getOtaUrl().isEmpty()
+                        ? "未配置更新源，请用 ADB 设置 OTA 地址" : ota.getOtaUrl());
+        ota.check(new OtaUpdateManager.CheckCallback() {
+            @Override public void onUpdateFound(final String version, final String apkUrl) {
+                otaStatus = "发现新版本 v" + version + "，正在下载...";
+                otaProgress = 0;
+                ota.download(apkUrl, new OtaUpdateManager.DownloadCallback() {
+                    @Override public void onProgress(int percent) {
+                        otaProgress = percent;
+                    }
+                    @Override public void onDone(java.io.File apk) {
+                        otaProgress = -1;
+                        if (!ota.canInstall()) {
+                            otaStatus = "下载完成，但需要安装未知应用权限：\n" +
+                                    "adb shell pm grant " + getContext().getPackageName() +
+                                    " android.permission.REQUEST_INSTALL_PACKAGES";
+                            sound.fail();
+                            return;
+                        }
+                        otaStatus = "下载完成，正在安装 v" + version + "...";
+                        sound.clear(5);
+                        ota.install(apk);
+                    }
+                    @Override public void onError(String message) {
+                        otaProgress = -1;
+                        otaStatus = message;
+                        sound.fail();
+                    }
+                });
+            }
+            @Override public void onUpToDate() {
+                otaStatus = "当前已是最新版本，无需更新";
+                sound.select();
+            }
+            @Override public void onError(String message) {
+                otaStatus = message + "\n可按返回键回到主菜单";
+                sound.fail();
+            }
+        });
+    }
+
+    private void drawOtaOverlay(Canvas canvas, long now) {
+        canvas.drawARGB(210, 6, 10, 26);
+        int cardW = Math.min(w - 120, sp(760));
+        int cardH = sp(340);
+        int x = (w - cardW) / 2;
+        int y = (h - cardH) / 2;
+        panelPaint.setColor(0xF0141C42);
+        roundRect(canvas, x, y, x + cardW, y + cardH, 28, panelPaint);
+        accentPaint.setStyle(Paint.Style.STROKE);
+        accentPaint.setColor(0x8851CF66);
+        accentPaint.setStrokeWidth(3);
+        roundRect(canvas, x, y, x + cardW, y + cardH, 28, accentPaint);
+        accentPaint.setStyle(Paint.Style.FILL);
+
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setTextSize(sp(40));
+        textPaint.setColor(0xFFFFD43B);
+        canvas.drawText("OTA 在线更新", w / 2f, y + sp(72), textPaint);
+
+        smallPaint.setTextAlign(Paint.Align.CENTER);
+        smallPaint.setTextSize(sp(20));
+        smallPaint.setColor(0xE6EEF8FF);
+        String[] lines = otaStatus.split("\n");
+        float lineH = sp(34);
+        for (int i = 0; i < lines.length && i < 4; i++) {
+            canvas.drawText(lines[i], w / 2f, y + sp(130) + i * lineH, smallPaint);
+        }
+
+        if (otaProgress >= 0) {
+            int barW = (int) (cardW * 0.78f);
+            int barX = (w - barW) / 2;
+            int barY = y + sp(250);
+            panelPaint.setColor(0x401B264E);
+            roundRect(canvas, barX, barY, barX + barW, barY + sp(18), 9, panelPaint);
+            accentPaint.setColor(0xFF51CF66);
+            roundRect(canvas, barX, barY,
+                    barX + Math.max(8, barW * otaProgress / 100f), barY + sp(18), 9, accentPaint);
+            textPaint.setTextSize(sp(18));
+            textPaint.setColor(0xFFFFFFFF);
+            canvas.drawText(otaProgress + "%", w / 2f, barY + sp(50), textPaint);
+        }
+
+        smallPaint.setTextSize(sp(16));
+        smallPaint.setColor(0x88A8C8FF);
+        canvas.drawText("按 OK 或 返回键 回到主菜单", w / 2f, y + cardH - sp(22), smallPaint);
     }
 
     public void startGame() {
