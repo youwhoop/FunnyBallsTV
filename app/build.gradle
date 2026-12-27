@@ -1,0 +1,56 @@
+plugins {
+    id 'com.android.application'
+}
+
+def signingProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { signingProps.load(it) }
+}
+
+def envOrProp = { String key, String env ->
+    signingProps.getProperty(key) ?: System.getenv(env)
+}
+
+android {
+    namespace 'com.workbuddy.funnyballstv'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.workbuddy.funnyballstv'
+        minSdk 21
+        targetSdk 34
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    signingConfigs {
+        release {
+            def store = envOrProp('fb.storeFile', 'FB_STORE_FILE')
+            def pass = envOrProp('fb.storePassword', 'FB_STORE_PASSWORD')
+            def alias = envOrProp('fb.keyAlias', 'FB_KEY_ALIAS')
+            def aliasPass = envOrProp('fb.keyPassword', 'FB_KEY_PASSWORD')
+            if (store && pass && alias && aliasPass) {
+                storeFile rootProject.file(store)
+                storePassword pass
+                keyAlias alias
+                keyPassword aliasPass
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

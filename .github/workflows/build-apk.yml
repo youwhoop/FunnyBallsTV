@@ -1,0 +1,67 @@
+name: Build Android TV APK
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    env:
+      FB_STORE_BASE64: ${{ secrets.FB_STORE_BASE64 }}
+      FB_STORE_PASSWORD: ${{ secrets.FB_STORE_PASSWORD }}
+      FB_KEY_ALIAS: ${{ secrets.FB_KEY_ALIAS }}
+      FB_KEY_PASSWORD: ${{ secrets.FB_KEY_PASSWORD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore release keystore
+        if: env.FB_STORE_BASE64 != ''
+        run: |
+          mkdir -p keystore
+          echo "$FB_STORE_BASE64" | base64 --decode > keystore/funnyballs-tv.jks
+          echo "FB_STORE_FILE=keystore/funnyballs-tv.jks" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        if: env.FB_STORE_BASE64 != ''
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Build debug APK
+        if: env.FB_STORE_BASE64 == ''
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Collect APK
+        run: |
+          mkdir -p dist
+          find app/build/outputs/apk -name '*.apk' -exec cp {} dist/ \;
+          ls -lh dist/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FunnyBallsTV-APK
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.apk
+          generate_release_notes: true
